@@ -1,0 +1,31 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+  img { display: block; width: 100%; height: 100%; pointer-events: none; }
+</style>
+</head>
+<body>
+<script>
+  'use strict';
+  let pending = null;
+  window.parkDesk = (id, source, opacity) => {
+    pending = id;
+    const picture = new Image();
+    picture.style.opacity = opacity;
+    picture.onload = () => {
+      if (pending !== id) return;
+      document.body.replaceChildren(picture);
+      window.webkit.messageHandlers.desk.postMessage({ ready: id });
+    };
+    picture.src = source;
+  };
+  window.clearDesk = () => {
+    pending = null;
+    document.body.replaceChildren();
+  };
+</script>
+</body>
+</html>

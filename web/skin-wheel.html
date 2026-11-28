@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>WEIGUANG 皮肤轮盘</title>
+<style>
+  :root { color-scheme: dark; font-family: 'Microsoft YaHei UI', 'PingFang SC', sans-serif; }
+  html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
+  body { display: grid; place-items: center; user-select: none; }
+  #wheel {
+    position: relative; width: 94vmin; aspect-ratio: 1; box-sizing: border-box; border-radius: 50%;
+    border: 1px solid #858c9c; box-shadow: inset 0 0 0 5px #171c23, 0 4px 12px #10111965;
+    background: radial-gradient(circle, #151b24 0 30%, #667286 30.4%, #30394a 30.9%, #242c39 66%, #353d4c 67%, #202733 71%);
+  }
+  #pointer-line {
+    position: absolute; left: 50%; top: calc(50% - 1px); height: 2px; width: 0; transform-origin: 0 50%;
+    background: linear-gradient(90deg, #f0d496, #f0d49688); box-shadow: 0 0 4px #f0d496;
+    pointer-events: none; z-index: 3;
+  }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .skin {
+    position: absolute; width: 17%; height: 17%; transform: translate(-50%, -50%); padding: 0;
+    display: grid; place-content: center; justify-items: center; gap: 2px; border: 1px solid #667386;
+    border-radius: 50%; background: #333d4d; color: #f3eee4; transition: background 100ms ease, box-shadow 100ms ease;
+  }
+  .skin[aria-pressed="true"] { border-color: #b2d6a4; box-shadow: 0 0 0 1px #b2d6a4; }
+  .skin[data-hover], .skin:focus-visible { background: #55647a; outline: 2px solid #f0d496; outline-offset: 2px; z-index: 1; }
+  .skin small { max-width: 9vmin; font-size: clamp(8px, 2.85vmin, 11px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .head {
+    position: relative; display: block; width: 8.6vmin; height: 7.4vmin; margin-top: 0.4vmin;
+    background: var(--coat); clip-path: polygon(0 30%, 7% 0, 35% 22%, 65% 22%, 94% 0, 100% 30%, 98% 68%, 84% 91%, 50% 100%, 16% 91%, 2% 68%);
+    filter: drop-shadow(0 1px 1px #12151b);
+  }
+  .head::before, .head::after { content: ''; position: absolute; top: 46%; width: 17%; height: 20%; border-radius: 50%; background: var(--iris); }
+  .head::before { left: 22%; } .head::after { right: 22%; }
+  #center {
+    position: absolute; inset: 35%; width: 30%; height: 30%; padding: 2vmin; border: 1px solid #4c5669; border-radius: 50%;
+    display: flex; gap: 1.4vmin; flex-direction: column; align-items: center; justify-content: center; background: #202734; color: #fff4df;
+  }
+  #center:focus-visible { outline: 2px solid #f0d496; }
+  #choice { font-size: clamp(10px, 3.55vmin, 14px); font-weight: 700; }
+  #instruction { color: #c2c9d2; font-size: clamp(8px, 2.65vmin, 11px); text-align: center; }
+</style>
+<body>
+<div id="wheel" role="group" aria-label="皮肤轮盘">
+  <div id="pointer-line" aria-hidden="true"></div>
+  <button id="center" type="button" aria-label="关闭皮肤轮盘"><span id="choice">皮肤</span><span id="instruction">松开右键选择</span></button>
+</div>
+<script src="coats.js"></script>
+<script>
+  'use strict';
+  const disk = document.getElementById('wheel'), choice = document.getElementById('choice'), line = document.getElementById('pointer-line');
+  const send = message => window.webkit?.messageHandlers?.wheel?.postMessage(message);
+  let entries = [], buttons = [], highlighted = -1;
+  const angle = i => i * Math.PI * 2 / entries.length - Math.PI / 2;
+  function sector(x, y) {
+    if (!entries.length) return -1;
+    const box = disk.getBoundingClientRect(), radius = box.width * 0.5;
+    const dx = x - box.left - radius, dy = y - box.top - radius;
+    const distance = Math.hypot(dx, dy);
+    if (distance < radius * 0.37 || distance > radius) return -1;
+    return (Math.round((Math.atan2(dy, dx) + Math.PI / 2) * entries.length / (Math.PI * 2)) + entries.length) % entries.length;
+  }
+  function highlight(i) {
+    if (i === highlighted) return;
+    buttons[highlighted]?.removeAttribute('data-hover');
+    highlighted = i;
+    buttons[i]?.setAttribute('data-hover', '');
+    choice.textContent = entries[i]?.[0] ?? '皮肤';
+  }
+  function select(i) { if (entries[i]) send({ skin: entries[i][1] }); }
+  function point(x, y) {
+    const box = disk.getBoundingClientRect(), cx = box.width / 2, cy = box.height / 2;
+    const dx = x - box.left - cx, dy = y - box.top - cy, distance = Math.hypot(dx, dy);
+    line.style.width = `${distance}px`;
+    line.style.transform = `rotate(${Math.atan2(dy, dx)}rad)`;
+    highlight(sector(x, y));
+  }
+  const styles = {
+    tuxedo: coat => `linear-gradient(145deg, ${coat.fur} 49%, ${coat.light} 51%)`,
+    calico: coat => `radial-gradient(circle at 18% 20%, ${coat.patchB} 25%, transparent 26%), radial-gradient(circle at 79% 34%, ${coat.patchA} 26%, ${coat.fur} 27%)`,
+    siamese: coat => `radial-gradient(ellipse at 50% 64%, ${coat.point} 18%, ${coat.fur} 78%)`,
+    ragdoll: coat => `linear-gradient(125deg, ${coat.point} 35%, ${coat.fur} 55%)`,
+    photoGrey: coat => `repeating-linear-gradient(101deg, #777b85 0 2px, ${coat.shadow} 3px, ${coat.light} 4px)`,
+  };
+  window.skinWheel = {
+    show(catalog, selected) {
+      entries = catalog;
+      buttons.forEach(button => button.remove());
+      buttons = entries.map(([label, id], i) => {
+        const button = document.createElement('button'), head = document.createElement('span'), text = document.createElement('small');
+        const coat = COATS[id];
+        button.type = 'button'; button.className = 'skin'; button.title = label;
+        button.setAttribute('aria-label', label); button.setAttribute('aria-pressed', String(id === selected));
+        button.style.left = `${50 + 38 * Math.cos(angle(i))}%`;
+        button.style.top = `${50 + 38 * Math.sin(angle(i))}%`;
+        head.className = 'head';
+        head.style.setProperty('--coat', styles[id]?.(coat) || coat.fur);
+        head.style.setProperty('--iris', EYES[coat.eye]);
+        text.textContent = label;
+        button.append(head, text); disk.append(button);
+        button.addEventListener('focus', () => highlight(i));
+        return button;
+      });
+      highlighted = -1;
+      choice.textContent = '皮肤';
+      line.style.width = '0px';
+    },
+    release(x, y) {
+      const i = sector(x, y);
+      if (entries[i]) select(i); else send({ close: true });
+    },
+    point,
+  };
+  document.getElementById('center').addEventListener('click', () => send({ close: true }));
+</script>
+</body>
+</html>

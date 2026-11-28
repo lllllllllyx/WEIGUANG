@@ -1,0 +1,30 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+  canvas { display: block; width: 100%; height: 100%; }
+  canvas:not(.grab-hand) { position: relative; z-index: 1; }
+  .grab-hand { position: absolute; top: 0; left: 0; pointer-events: none; }
+  #grab-hand-back, #grab-tail-hand-back { z-index: 0; }
+  #grab-hand, #grab-tail-hand { z-index: 2; }
+  .grab-hand[hidden] { display: none; }
+  .grabbing-neck, .grabbing-neck * { cursor: none !important; }
+</style>
+</head>
+<body>
+<script src="three.min.js"></script>
+<script src="tuning.js"></script>
+<script src="core.js"></script>
+<script src="keyboard.js"></script>
+<script src="coats.js"></script>
+<script src="fur.js"></script>
+<script src="cat.js"></script>
+<script src="grab.js"></script>
+<script src="life.js"></script>
+<script src="sound.js"></script>
+<script src="gif.js"></script>
+<script src="behavior.js"></script>
+</body>
+</html>

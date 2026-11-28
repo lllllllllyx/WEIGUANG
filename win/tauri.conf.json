@@ -1,0 +1,31 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "WEIGUANG",
+  "mainBinaryName": "WEIGUANG",
+  "version": "1.0.0",
+  "identifier": "io.github.lllllllllyx.weiguang",
+  "build": {
+    "frontendDist": "../web"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico", "icons/icon.png"],
+    "publisher": "lllllllllyx",
+    "copyright": "Copyright © 2026 ElloboDK and WEIGUANG contributors",
+    "licenseFile": "../LICENSE",
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "languages": ["SimpChinese"],
+        "installerHooks": "./installer-hooks.nsh"
+      }
+    }
+  }
+}
