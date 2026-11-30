@@ -11,9 +11,29 @@
   #grab-hand, #grab-tail-hand { z-index: 2; }
   .grab-hand[hidden] { display: none; }
   .grabbing-neck, .grabbing-neck * { cursor: none !important; }
+  #file-meal {
+    position: absolute; z-index: 3; top: 0; left: 0; pointer-events: none;
+  }
+  #file-meal:not([data-preview]) {
+    width: 24px; height: 29px; border-radius: 3px; background: #f6f9ff;
+    clip-path: polygon(0 0, 67% 0, 100% 27%, 100% 100%, 0 100%);
+    box-shadow: inset 0 0 0 2px #6a8bb1;
+  }
+  #file-meal:not([data-preview])::before {
+    content: ''; position: absolute; right: 0; top: 0; width: 8px; height: 8px;
+    background: #a3bbd5;
+  }
+  #file-meal:not([data-preview])::after {
+    content: ''; position: absolute; left: 5px; top: 12px; width: 14px; height: 2px;
+    border-radius: 1px; background: #90a7c0; box-shadow: 0 5px #90a7c0, 0 10px #b2c3d6;
+  }
+  #file-meal[data-preview] { width: 44px; height: 44px; }
+  #file-meal-image { display: none; width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 2px 2px #0006); }
+  #file-meal[data-preview] #file-meal-image { display: block; }
 </style>
 </head>
 <body>
+<div id="file-meal" hidden aria-hidden="true"><img id="file-meal-image" alt=""></div>
 <script src="three.min.js"></script>
 <script src="tuning.js"></script>
 <script src="core.js"></script>

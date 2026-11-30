@@ -1380,6 +1380,7 @@ K.createCat = (scene, controlsDesk = false) => {
     tailTip: out => tailCurve.getPoint(1, out),
     tailPoints: tailCurve.points,
     tailMeshes: tail.meshes,
+    mouthPoint: out => yawn.getWorldPosition(out),
     droolPoint: out => head.localToWorld(out.copy(droolMouth.position)),
     openDroolMouth,
     petMeshes: [headMesh, ...ears.map(e => e.mesh)],

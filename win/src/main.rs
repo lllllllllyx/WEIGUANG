@@ -5,10 +5,14 @@ mod autostart;
 #[cfg(windows)]
 mod cursor_shield;
 mod elevate;
+#[cfg(windows)]
+mod file_drag;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod hook;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod keymap;
+#[cfg(windows)]
+mod file_shell;
 mod store;
 
 use std::collections::HashMap;
@@ -50,6 +54,7 @@ const SKINS: [(&str, &str); 12] = [
     ("布偶猫", "ragdoll"), ("德文卷毛猫", "devon"), ("美短银虎斑", "silver"), ("狸花猫", "lihua"),
 ];
 static NEXT_DESK_ID: AtomicU64 = AtomicU64::new(1);
+static NEXT_FILE_DROP_ID: AtomicU64 = AtomicU64::new(1);
 /// Every webview gets the same arguments, since they share one data folder: WebView2's own
 /// defaults, plus letting the purr (Web Audio) start without a click on the page.
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
@@ -119,14 +124,16 @@ struct HiddenCursor {
 }
 
 impl HiddenCursor {
-    fn new() -> Self {
+    fn new() -> Self { Self::hide(true) }
+
+    fn hide(with_shield: bool) -> Self {
         let mut cursor = Self { decrements: 0, previous: 0, shield: 0, blank: 0 };
         #[cfg(windows)]
         {
             use windows::Win32::UI::WindowsAndMessaging::{GetCursor, ShowCursor};
             cursor.previous = unsafe { GetCursor() }.0 as usize;
             cursor.blank = cursor_shield::create_blank();
-            if cursor.blank == 0 {
+            if cursor.blank == 0 || !with_shield {
                 while cursor.decrements < 32 {
                     cursor.decrements += 1;
                     if unsafe { ShowCursor(false) } < 0 {
@@ -134,7 +141,7 @@ impl HiddenCursor {
                     }
                 }
             }
-            cursor.shield = cursor_shield::create();
+            if with_shield { cursor.shield = cursor_shield::create(); }
             cursor.suppress(true);
         }
         cursor
@@ -171,6 +178,18 @@ impl Drop for HiddenCursor {
     }
 }
 
+struct FileDrop {
+    id: u64,
+    received: Instant,
+    paths: Vec<PathBuf>,
+}
+
+struct FilePress {
+    origin: PhysicalPosition<f64>,
+    pressed: Instant,
+    released: Option<Instant>,
+}
+
 /// What the host tracks per cat window.
 struct Cat {
     page_ready: bool,
@@ -178,13 +197,16 @@ struct Cat {
     answered: bool,
     hit: String,
     last_cursor: (i32, i32),
+    file_drop: Option<FileDrop>,
+    file_preview: Option<u64>,
+    file_surface: isize,
     /// Where the other cat's head was last reported to this one, in its page's pixels.
     last_friend: Option<(i32, i32)>,
 }
 
 impl Cat {
     fn new() -> Self {
-        Self { page_ready: false, answered: false, hit: "none".into(), last_cursor: (-9999, -9999), last_friend: None }
+        Self { page_ready: false, answered: false, hit: "none".into(), last_cursor: (-9999, -9999), file_drop: None, file_preview: None, file_surface: 0, last_friend: None }
     }
 }
 
@@ -205,6 +227,7 @@ struct Host {
     petting: Option<&'static str>,
     drag: Option<Drag>,
     returning: Option<CatReturn>,
+    file_press: Option<FilePress>,
     right_press: Option<RightPress>,
     skin_wheel: Option<&'static str>,
     wheel_ready: bool,
@@ -434,6 +457,8 @@ fn on_page_ready(app: &AppHandle, label: &'static str) {
         let first = !cat.page_ready;
         cat.page_ready = true;
         cat.last_friend = None;
+        cat.file_drop = None;
+        cat.file_preview = None;
         first && label == PANEL
     };
     log(&format!("page loaded for {label}"));
@@ -540,6 +565,36 @@ fn create_panel(app: &AppHandle, label: &'static str) -> tauri::Result<()> {
     let origin = saved_origin(app, label).unwrap_or_else(|| default_origin(app, label, size));
     panel.set_position(origin)?;
     panel.set_ignore_cursor_events(true)?;
+    #[cfg(windows)]
+    {
+        let hwnd = panel.hwnd()?;
+        let drag_app = app.clone();
+        let surface = match file_drag::create(
+            hwnd,
+            move |event| {
+                let callback = drag_app.clone();
+                let _ = drag_app.run_on_main_thread(move || on_file_drag(&callback, label, &event));
+            },
+        ) {
+            Ok(surface) => surface,
+            Err(error) => { log(&format!("{label} native file target failed: {error}")); 0 }
+        };
+        if let Some(cat) = host(app).cats.get_mut(label) { cat.file_surface = surface; }
+        let window_app = app.clone();
+        panel.on_window_event(move |event| match event {
+            tauri::WindowEvent::DragDrop(event) => on_file_drag(&window_app, label, event),
+            tauri::WindowEvent::Destroyed => {
+                if surface != 0 { file_drag::destroy(surface); }
+            }
+            _ => {}
+        });
+        let webview_app = app.clone();
+        panel.on_webview_event(move |event| {
+            if let tauri::WebviewEvent::DragDrop(event) = event {
+                on_file_drag(&webview_app, label, event);
+            }
+        });
+    }
     panel.show()?;
     log(&format!("{label} created"));
     watch_page(app, label);
@@ -669,6 +724,8 @@ fn tick(app: &AppHandle) {
         }
     }
     let restacked = keep_on_top(&windows);
+    #[cfg(windows)]
+    update_file_surfaces(app, pointer, &windows);
     if let Some(cursor) = host(app).drag.as_ref().and_then(|drag| drag.hidden_cursor.as_ref()) {
         cursor.suppress(restacked);
     }
@@ -794,7 +851,10 @@ fn start_pump(app: &AppHandle) {
 
 /// The cat window under the pointer, if any, with the pointer in screen pixels.
 fn panel_under_pointer(app: &AppHandle) -> Option<(&'static str, WebviewWindow, (f64, f64))> {
-    let pointer = app.cursor_position().ok()?;
+    panel_at(app, app.cursor_position().ok()?)
+}
+
+fn panel_at(app: &AppHandle, pointer: PhysicalPosition<f64>) -> Option<(&'static str, WebviewWindow, (f64, f64))> {
     panels(app).into_iter().find_map(|(label, window)| {
         if host(app).returning.as_ref().is_some_and(|trip| trip.label == label) {
             return None;
@@ -833,7 +893,9 @@ fn on_input(app: &AppHandle, input: Input) {
                 js(app, &format!("cat.key('{code}',{down})"));
             }
         }
-        Input::Button { button, down } => on_button(app, button, down),
+        Input::Button { button, down, position } => {
+            on_button(app, button, down, PhysicalPosition::new(f64::from(position.0), f64::from(position.1)));
+        }
         // Feed the wheel like a vertical mouse move, as the mac build does.
         Input::Wheel(notches) => host(app).pending_delta.1 += -notches * 0.4,
     }
@@ -871,7 +933,7 @@ fn release_lost_keys(app: &AppHandle) {
     }
 }
 
-fn on_button(app: &AppHandle, button: Button, down: bool) {
+fn on_button(app: &AppHandle, button: Button, down: bool, position: PhysicalPosition<f64>) {
     if button != Button::Left && host(app).drag.as_ref().is_some_and(|drag| drag.hidden_cursor.is_some()) {
         return;
     }
@@ -879,6 +941,15 @@ fn on_button(app: &AppHandle, button: Button, down: bool) {
         js(app, &format!("cat.mouseButton({down})"));
         right_button(app, down);
         return;
+    }
+    #[cfg(windows)]
+    if button == Button::Left {
+        if down {
+            let external = panel_at(app, position).is_none();
+            host(app).file_press = external.then(|| FilePress { origin: position, pressed: Instant::now(), released: None });
+        } else if let Some(press) = host(app).file_press.as_mut() {
+            press.released = Some(Instant::now());
+        }
     }
     if host(app).skin_wheel.is_some() {
         if button == Button::Left && down && !pointer_in_wheel(app) { close_skin_wheel(app); }
@@ -888,7 +959,7 @@ fn on_button(app: &AppHandle, button: Button, down: bool) {
         if button == Button::Left { host(app).right_press = None; }
         let click_through = host(app).settings().click_through;
         if !click_through {
-            if let Some((label, window, pointer)) = panel_under_pointer(app) {
+            if let Some((label, window, pointer)) = panel_at(app, position) {
                 let hit = host(app).cats.get(label).map(|cat| cat.hit.clone()).unwrap_or_default();
                 match button {
                     Button::Left if hit == "pet" => start_pet(app, label, &window, pointer),
@@ -1104,6 +1175,123 @@ fn update_click_targets(app: &AppHandle) {
     }
 }
 
+#[cfg(windows)]
+fn can_feed(h: &Host) -> bool {
+    h.drag.is_none() && h.returning.is_none() && h.skin_wheel.is_none() && !h.settings().click_through
+}
+
+#[cfg(windows)]
+fn update_file_surfaces(app: &AppHandle, pointer: PhysicalPosition<f64>, windows: &[(&'static str, WebviewWindow)]) {
+    let surfaces: Vec<_> = {
+        let mut h = host(app);
+        if let Some(press) = h.file_press.as_mut() {
+            // The low-level hook is called before GetAsyncKeyState sees a new press.
+            if hook::is_down(0x01) {
+                press.released = None;
+            } else if press.pressed.elapsed() > Duration::from_millis(100) {
+                press.released.get_or_insert_with(Instant::now);
+            }
+            if press.released.is_some_and(|at| at.elapsed() > Duration::from_millis(190)) { h.file_press = None; }
+        }
+        let external_drag = can_feed(&h) && h.file_press.as_ref().is_some_and(|press| {
+            (pointer.x - press.origin.x).hypot(pointer.y - press.origin.y) > 9.0
+        });
+        windows.iter().filter_map(|(label, window)| {
+            let cat = h.cats.get(label).filter(|cat| cat.file_surface != 0)?;
+            Some((cat.file_surface, window, external_drag))
+        }).collect()
+    };
+    for (surface, window, external_drag) in surfaces {
+        if external_drag && window.is_visible().unwrap_or(false) {
+            if let (Ok(origin), Ok(size)) = (window.inner_position(), window.inner_size()) {
+                file_drag::show(surface, origin.x, origin.y, size.width, size.height);
+                continue;
+            }
+        }
+        file_drag::hide(surface);
+    }
+}
+
+#[cfg(windows)]
+fn on_file_drag(app: &AppHandle, label: &'static str, event: &tauri::DragDropEvent) {
+    use tauri::DragDropEvent;
+
+    if !can_feed(&host(app)) || matches!(event, DragDropEvent::Leave) {
+        if let Some(cat) = host(app).cats.get_mut(label) { cat.file_preview = None; }
+        js_to(app, label, "cat.foodHover()");
+        return;
+    }
+    let position = match event {
+        DragDropEvent::Enter { position, .. } | DragDropEvent::Over { position } | DragDropEvent::Drop { position, .. } => position,
+        _ => return,
+    };
+    let Some(window) = app.get_webview_window(label) else { return };
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let x = position.x / scale;
+    let y = position.y / scale;
+    match event {
+        DragDropEvent::Enter { paths, .. } => {
+            let Some(path) = paths.first().cloned() else { return };
+            log(&format!("{label} file preview for {} dragged items", paths.len()));
+            let id = NEXT_FILE_DROP_ID.fetch_add(1, Ordering::Relaxed);
+            if let Some(cat) = host(app).cats.get_mut(label) { cat.file_preview = Some(id); }
+            js_to(app, label, &format!("cat.foodHover({x},{y},{id})"));
+            let app = app.clone();
+            thread::spawn(move || {
+                if let Some(preview) = file_shell::thumbnail(&path) {
+                    let callback = app.clone();
+                    let _ = app.run_on_main_thread(move || js_to(&callback, label, &format!("cat.foodPreview({id},{})", json!(preview))));
+                }
+            });
+        }
+        DragDropEvent::Over { .. } => {
+            let id = host(app).cats.get(label).and_then(|cat| cat.file_preview);
+            if let Some(id) = id { js_to(app, label, &format!("cat.foodHover({x},{y},{id})")); }
+        }
+        DragDropEvent::Drop { paths, .. } if !paths.is_empty() => {
+            log(&format!("{label} received {} dropped files", paths.len()));
+            let id = {
+                let mut h = host(app);
+                let Some(cat) = h.cats.get_mut(label) else { return };
+                let id = cat.file_preview.take().unwrap_or_else(|| NEXT_FILE_DROP_ID.fetch_add(1, Ordering::Relaxed));
+                cat.file_drop = Some(FileDrop { id, received: Instant::now(), paths: paths.clone() });
+                id
+            };
+            js_to(app, label, &format!("cat.feed({id},{x},{y},{})", paths.len()));
+        }
+        _ => {}
+    }
+}
+
+#[cfg(windows)]
+fn accept_file_drop(app: &AppHandle, label: &'static str, id: u64, accepted: bool) {
+    // Only a recent native drop can supply paths. The renderer checks the animated cat's shape.
+    let files = {
+        let mut h = host(app);
+        let allowed = can_feed(&h) && accepted && !hook::is_down(0x01);
+        h.cats.get_mut(label)
+            .and_then(|cat| cat.file_drop.take_if(|drop| drop.id == id))
+            .filter(|drop| allowed && drop.received.elapsed() < Duration::from_secs(3))
+            .map(|drop| drop.paths)
+    };
+    if !accepted {
+        log(&format!("{label} file drop was outside the cat"));
+        return;
+    }
+    let Some(files) = files else {
+        js_to(app, label, &format!("cat.foodResult({id},0)"));
+        return;
+    };
+    let app = app.clone();
+    thread::spawn(move || {
+        let total = files.len();
+        let recycled = file_shell::recycle_files(files);
+        log(&format!("recycled {recycled}/{total} dropped files"));
+        let callback = app.clone();
+        let _ = app.run_on_main_thread(move || js_to(&callback, label, &format!("cat.foodResult({id},{recycled})")));
+    });
+}
+
 // MARK: Bridge
 
 #[tauri::command]
@@ -1178,6 +1366,26 @@ fn on_cat_message(app: &AppHandle, label: &'static str, message: &Value) {
     if recovered {
         log(&format!("{label} page answered"));
         refresh_menu(app);
+    }
+    #[cfg(windows)]
+    if let Some(preview) = message.get("filePreview") {
+        if let (Some(id), Some(visible)) = (preview.get("id").and_then(Value::as_u64), preview.get("visible").and_then(Value::as_bool)) {
+            let callback = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                let surface = host(&callback).cats.get(label)
+                    .filter(|cat| cat.file_preview == Some(id))
+                    .map(|cat| cat.file_surface);
+                if let Some(surface) = surface { file_drag::set_preview(surface, visible); }
+            });
+        }
+        return;
+    }
+    #[cfg(windows)]
+    if let Some(drop) = message.get("fileMeal") {
+        if let (Some(id), Some(accepted)) = (drop.get("id").and_then(Value::as_u64), drop.get("accepted").and_then(Value::as_bool)) {
+            accept_file_drop(app, label, id, accepted);
+        }
+        return;
     }
     if let Some(hit) = message.get("hit").and_then(Value::as_str) {
         if let Some(cat) = host(app).cats.get_mut(label) {
@@ -1816,6 +2024,7 @@ fn setup(app: &AppHandle) -> tauri::Result<()> {
         petting: None,
         drag: None,
         returning: None,
+        file_press: None,
         right_press: None,
         skin_wheel: None,
         wheel_ready: false,

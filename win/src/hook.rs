@@ -15,7 +15,7 @@ pub enum Input {
     /// told apart from a new press; `vk` is its virtual key, for asking whether it is still down
     /// (see `is_down`); `code` is `None` for keys the scene has no name for.
     Key { id: u32, vk: u32, code: Option<&'static str>, down: bool },
-    Button { button: Button, down: bool },
+    Button { button: Button, down: bool, position: (i32, i32) },
     /// Wheel notches, positive away from the user.
     Wheel(f64),
 }
@@ -71,7 +71,8 @@ mod imp {
 
     unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if code == HC_ACTION as i32 {
-            let button = |button, down| Some(Input::Button { button, down });
+            let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
+            let button = |button, down| Some(Input::Button { button, down, position: (info.pt.x, info.pt.y) });
             let input = match wparam.0 as u32 {
                 WM_MOUSEMOVE => {
                     crate::cursor_shield::notify_motion();
@@ -84,7 +85,6 @@ mod imp {
                 WM_MBUTTONDOWN | WM_XBUTTONDOWN => button(Button::Other, true),
                 WM_MBUTTONUP | WM_XBUTTONUP => button(Button::Other, false),
                 WM_MOUSEWHEEL => {
-                    let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
                     let delta = (info.mouseData >> 16) as u16 as i16;
                     Some(Input::Wheel(f64::from(delta) / 120.0))
                 }

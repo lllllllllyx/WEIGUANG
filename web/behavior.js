@@ -7,6 +7,9 @@
   deskProps.add(keyboard.group, mouseProp.group, mouseProp.cableMesh, cup.group);
   scene.add(deskProps);
   let deskHold = null;
+  const mealIcon = document.getElementById('file-meal');
+  const mealImage = document.getElementById('file-meal-image');
+  const mealTarget = V();
   // In dev the clock can be frozen and stepped (`cat.freeze()` / `cat.step(s)`) to film motion frame by frame.
   let frozen = null;
   const now = () => frozen ?? performance.now() / 1000;
@@ -38,6 +41,7 @@
     scene: null, nextPush: now() + 90, nextNudge: 0, keysQuietSince: now(),
     // Yawning runs alongside everything else, since it only moves the face.
     yawn: null, yawnAt: 0, stretchUntil: 0, nextNightYawn: now() + 60, nightSaidAt: 0,
+    foodHover: null, foodMouth: 0, meal: null,
     // Lying down: where ('board', sprawled over the keys, is the only place), set when it lies down.
     // `sleepPose` is picked on falling asleep: loaf, curl, tuck (paws tucked under) or board.
     lieAt: 'board', sleepPose: 'loaf',
@@ -1053,6 +1057,15 @@
       else yawnOpen = smooth(0, 0.25, u) * (1 - smooth(0.75, 1, u)) * (1 + 0.05 * Math.sin(t * 22) * smooth(0.3, 0.45, u) * (1 - smooth(0.6, 0.75, u)));
       S.busyUntil = Math.max(S.busyUntil, t + 0.5);
     }
+    const meal = S.meal;
+    const mealAge = meal?.finished == null ? -1 : t - meal.finished;
+    const bite = meal?.recycled ? 1 - smooth(0.20, 0.38, mealAge) : 0;
+    const chew = meal?.recycled ? smooth(0.36, 0.43, mealAge) * (1 - smooth(0.68, 0.79, mealAge)) : 0;
+    const foodActive = S.foodHover?.over || !!meal;
+    const foodOpening = S.foodHover?.over || (meal && mealAge < 0) ? 0.92 : 0.96 * bite + 0.21 * chew * Math.sin(mealAge * 28) ** 2;
+    S.foodMouth += (foodOpening - S.foodMouth) * approach(23, dt);
+    const sleepyMouth = !foodActive && S.foodMouth < 0.03 && yawnOpen > 0.45;
+    yawnOpen = foodActive ? S.foodMouth : Math.max(yawnOpen, S.foodMouth);
     cat.setYawn(yawnOpen);
     // After a wake-up yawn, if left alone, it stretches its front legs out over the keys.
     if (!S.yawn && t < S.stretchUntil && !S.scene && idle > 1.2 && !S.asleep && !S.lying && !S.nag) {
@@ -1191,7 +1204,7 @@
     hunch += 0.1 * S.sleep;
     squash += 0.08 * S.sleep;
     // Yawning it stretches up tall.
-    squash -= 0.07 * yawnOpen;
+    squash += 0.075 * chew - 0.07 * yawnOpen;
     // Curled up asleep it sinks lower still.
     if (S.sleepPose === 'curl') squash += 0.06 * S.sleep;
     // Curious: leans in a little towards what it is watching, chest up rather than loafed.
@@ -1360,7 +1373,7 @@
     if (licking) nod += (0.16 + 0.1 * lick(t)) * licking;
     cat.setLick(smooth(0.4, 0.8, licking) * smooth(0.3, 0.9, lick(t)));
     P.pitch.step(ly * mix(0.12, 0.22, curious) * (1 - huffing) - 0.28 + 0.5 * P.hunch.x + (mousing(t) ? 0.06 : 0) + 0.5 * S.sleep + 0.08 * cross
-      - 0.5 * yawnOpen + nod, dt);
+      - (foodActive ? 0.31 : 0.5) * yawnOpen + 0.22 * chew + nod, dt);
     // Curious head tilt: towards a key being watched, or a fidget, or a pointer resting nearby.
     let roll2 = 0;
     if (striking) roll2 = clamp(P.shift.x * 1.2, -0.18, 0.18);
@@ -1423,7 +1436,7 @@
     if ((curiousNow || hunt > 0.5 || caught) && t > S.nextBlink - 0.2) S.nextBlink = t + 0.5;
     let blink = t > S.nextBlink ? Math.sin(clamp((t - S.nextBlink) / 0.15, 0, 1) * Math.PI) : 0;
     if (act && act.kind === 'slowBlink' && actU >= 0) blink = Math.max(blink, 0.85 * Math.sin(clamp(actU, 0, 1) * Math.PI));
-    const closed = (pet && !S.cross) || S.sleep > 0.5 || yawnOpen > 0.45 || S.purr > 0.5 || !!(act && act.kind === 'groom' && actEnv > 0.5);
+    const closed = (pet && !S.cross) || S.sleep > 0.5 || sleepyMouth || S.purr > 0.5 || !!(act && act.kind === 'groom' && actEnv > 0.5);
     // Sulking, the lids hang heavy. Not when sleepy at night: that lasts for hours and squashed
     // the eyes into ovals the whole evening; the yawns say it is sleepy.
     const lid = sulking ? 0.6 : 1;
@@ -1440,7 +1453,7 @@
     for (const e of cat.eyes) {
       const happy = !closed && (glee || e.s === winkEye), shut = closed || happy;
       // Yawning wide, the eyes squeeze shut into arches.
-      cat.setLid(e, happy || yawnOpen > 0.45 ? -1 : 1);
+      cat.setLid(e, happy || sleepyMouth ? -1 : 1);
       e.iris.visible = !shut;
       e.pupil.visible = e.shine.visible = !shut && !grab.dizzy;
       e.spiral.visible = !shut && grab.dizzy;
@@ -1517,6 +1530,7 @@
       angerMark.material.opacity = show;
     }
     updateDrool(t, dt, yawnOpen);
+    drawMeal(mealAge);
     for (let i = effects.length - 1; i >= 0; i--) {
       const fx = effects[i], age = t - fx.t0, u = age / fx.life;
       if (u >= 1) { scene.remove(fx.sprite); fx.sprite.material.dispose(); effects.splice(i, 1); continue; }
@@ -1685,6 +1699,50 @@
   }
   function visibleTree(o) { for (; o; o = o.parent) if (!o.visible) return false; return true; }
 
+  function foodTarget(x, y) {
+    if (grab.active || S.runBack || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return 'none';
+    return Number.isFinite(x) && Number.isFinite(y) ? hitTest(x, y) : 'none';
+  }
+
+  function canEatAt(hit) {
+    return hit === 'pet' || hit === 'neck' || hit === 'body';
+  }
+
+  function drawMeal(age) {
+    const meal = S.meal;
+    if (!meal) {
+      const hover = S.foodHover;
+      if (hover?.showPreview) drawFile(hover.x, hover.y, hover.preview, 0, 1);
+      else mealIcon.hidden = true;
+      return;
+    }
+    const eaten = meal.recycled > 0;
+    if (age >= (eaten ? 0.29 : 0.18)) {
+      mealIcon.hidden = true;
+      if (eaten && !meal.reported) {
+        meal.reported = true;
+        const left = meal.count - meal.recycled;
+        say(left ? `回收了 ${meal.recycled} 个，${left} 个留在原处` : meal.count === 1 ? '嗷呜！送进回收站啦' : `${meal.recycled} 个文件送进回收站啦`, 2.15);
+      }
+      if (!eaten || age > 0.85) S.meal = null;
+      return;
+    }
+    const flight = eaten ? smooth(0, 0.28, age) : 0;
+    screen(cat.mouthPoint(mealTarget), mealTarget);
+    const x = mix(meal.x, mealTarget.x, flight);
+    const y = mix(meal.y, mealTarget.y, flight) - 16 * Math.sin(flight * Math.PI);
+    const opacity = 1 - (eaten ? smooth(0.20, 0.28, age) : smooth(0, 0.18, age));
+    drawFile(x, y, meal.preview, flight, opacity);
+  }
+
+  function drawFile(x, y, preview, flight, opacity) {
+    mealIcon.hidden = false;
+    mealIcon.toggleAttribute('data-preview', !!preview);
+    if (preview && mealImage.getAttribute('src') !== preview) mealImage.src = preview;
+    mealIcon.style.opacity = opacity * (Number(renderer.domElement.style.opacity) || 1);
+    mealIcon.style.transform = `translate(${x}px,${y}px) translate(-50%,-50%) rotate(${14 * flight}deg) scale(${mix(1, 0.15, flight)})`;
+  }
+
   // 拍一张: records a few seconds of what is drawn into an animated GIF on a cream background.
   const REC_FPS = 15;
   function capture(t) {
@@ -1731,7 +1789,7 @@
     if (frozen !== null) return;
     const t = now();
     const dt = Math.min(0.1, t - last);
-    const busy = t < S.busyUntil || S.rec;
+    const busy = t < S.busyUntil || S.rec || S.foodHover || S.meal || S.foodMouth > 0.015;
     // When nothing is happening, draw ~20 fps: enough for breathing and eye tracking.
     if (!busy && ++frame % 3 !== 0) return;
     last = t;
@@ -1776,6 +1834,43 @@
 
   window.cat = {
     key(code, down) { key(code, down); },
+    foodHover(x, y, id) {
+      if (!Number.isSafeInteger(id) || S.meal) {
+        S.foodHover = null;
+        return;
+      }
+      const hit = foodTarget(x, y);
+      const over = canEatAt(hit);
+      const showPreview = hit !== 'none';
+      if (over && !S.foodHover?.over) wake(now());
+      const preview = S.foodHover?.id === id ? S.foodHover.preview : null;
+      if (S.foodHover?.id !== id || S.foodHover.showPreview !== showPreview) {
+        post({ filePreview: { id, visible: showPreview } });
+      }
+      S.foodHover = { id, x, y, over, preview, showPreview };
+    },
+    foodPreview(id, preview) {
+      if (S.foodHover?.id === id) S.foodHover.preview = preview;
+      else if (S.meal?.id === id && S.meal.finished === null) S.meal.preview = preview;
+    },
+    feed(id, x, y, count) {
+      const accepted = !S.meal && count > 0 && canEatAt(foodTarget(x, y));
+      const preview = S.foodHover?.id === id ? S.foodHover.preview : null;
+      S.foodHover = null;
+      if (accepted) {
+        S.meal = { id, x, y, count, preview, finished: null, recycled: 0, reported: false };
+        wake(now());
+        S.yawn = null;
+        S.yawnAt = 0;
+      }
+      post({ fileMeal: { id, accepted } });
+    },
+    foodResult(id, recycled) {
+      if (S.meal?.id !== id) return;
+      S.meal.finished = now();
+      S.meal.recycled = recycled;
+      if (!recycled) say('文件无法回收，留在原处', 2.15);
+    },
     grab(down, x, y, parkId, kind = 'neck') {
       if (down === grab.active) return;
       grab.set(down, x, y, kind, down && kind === 'tail' ? tailLinkAt(x, y) : undefined);
@@ -1786,6 +1881,7 @@
         deskProps.visible = true;
         return;
       }
+      S.foodHover = null;
       if (Number.isSafeInteger(parkId)) {
         deskHold = parkId;
         post({ parkedDesk: { id: parkId, image: captureDesk(), opacity: Number(renderer.domElement.style.opacity) || 1 } });
@@ -1952,6 +2048,7 @@
       S.annoy = 0; S.cross = false; S.petStart = -1; S.thumpLift = 0;
       S.moves = []; S.mouseSpeed = 0; S.curiousUntil = -100;
       S.scene = null; S.yawn = null; S.yawnAt = 0; S.stretchUntil = 0; S.sleepPose = 'loaf';
+      S.foodHover = null; S.foodMouth = 0; S.meal = null; mealIcon.hidden = true;
       S.purr = 0; S.blinkAskAt = 0; S.nag = null; S.sulkUntil = 0; S.cupFall = null; S.cupBackAt = 0; S.cupV = 0;
       S.workStart = Date.now(); S.keysQuietSince = now();
       if (S.clip) { scene.remove(S.clip.sprite); S.clip = null; }
