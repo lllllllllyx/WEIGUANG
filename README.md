@@ -8,6 +8,10 @@ WEIGUANG 是一个 Windows 桌宠。猫猫会跟着键盘敲字，也会看向�
 - 左键按住猫的脖子或尾巴可以把它提起来。松开后，猫会跑回桌前。
 - 右键长按猫猫会打开换肤轮盘。指向喜欢的皮肤并松开右键即可切换。皮肤也可以从右键菜单的「外观 → 皮肤」选择。
 
+## 下载 Windows 安装包
+
+在发布页的 Assets 中下载以 `_x64-setup.exe` 结尾的安装包，双击运行即可安装。安装包已预编译，安装时按 Windows 提示确认管理员权限。[下载最新 Windows x64 安装包](https://github.com/lllllllllyx/WEIGUANG/releases/latest)
+
 ## 在 Windows 上构建
 
 需要 Node.js 和 npm、Rust MSVC 工具链、Visual Studio 的 C++ 桌面开发工具及 Windows SDK。运行时使用 Microsoft Edge WebView2。
